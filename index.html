@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gomoku WASM (C++ as-is)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="container">
+    <h1>五目並べ（C++ → WebAssembly）</h1>
+    <p class="legend">プレイヤー: <span class="o">o</span> ／ AI: <span class="x">x</span></p>
+    <div class="controls">
+      <button id="btnReset">リセット</button>
+      <button id="btnHeat">AI評価ヒートマップ</button>
+      <span id="status">読み込み中…</span>
+    </div>
+    <div id="board" class="board"></div>
+    <p class="hint">セルをクリックして <span class="o">o</span> を置くと、すぐに AI（<span class="x">x</span>）が応手します。</p>
+  </div>
+
+  <script src="gomoku.js"></script>
+  <script>
+    const SIZE = 15;
+    const boardEl = document.getElementById('board');
+    const statusEl = document.getElementById('status');
+    const btnReset = document.getElementById('btnReset');
+    const btnHeat = document.getElementById('btnHeat');
+    let showHeat = false;
+    let Module = null;
+    let f = {}; // wrapped functions
+
+    function makeCell(r, c) {
+      const el = document.createElement('button');
+      el.className = 'cell';
+      el.dataset.r = r;
+      el.dataset.c = c;
+      el.addEventListener('click', onCellClick);
+      const val = document.createElement('span');
+      val.className = 'val';
+      el.appendChild(val);
+      const heat = document.createElement('span');
+      heat.className = 'heat';
+      el.appendChild(heat);
+      return el;
+    }
+
+    function buildGrid() {
+      boardEl.style.setProperty('--size', SIZE);
+      boardEl.innerHTML = '';
+      for (let r = 0; r < SIZE; r++) {
+        for (let c = 0; c < SIZE; c++) {
+          boardEl.appendChild(makeCell(r, c));
+        }
+      }
+    }
+
+    function refreshBoard() {
+      for (const el of boardEl.children) {
+        const r = +el.dataset.r, c = +el.dataset.c;
+        const v = f.gv_get_cell(r, c);
+        const val = el.querySelector('.val');
+        val.textContent = v === 0 ? '' : (v === 1 ? 'o' : 'x');
+        el.classList.toggle('is-o', v === 1);
+        el.classList.toggle('is-x', v === 2);
+
+        const heatEl = el.querySelector('.heat');
+        if (showHeat && v === 0) {
+          const h = f.gv_get_heat(r, c);
+          heatEl.textContent = h;
+          heatEl.style.display = 'block';
+        } else {
+          heatEl.textContent = '';
+          heatEl.style.display = 'none';
+        }
+      }
+    }
+
+    function onCellClick(e) {
+      if (!Module) return;
+      const el = e.currentTarget;
+      const r = +el.dataset.r, c = +el.dataset.c;
+
+      const res = f.gv_player_move(r, c);
+      if (res === -1) { statusEl.textContent = 'そのマスには置けません。'; return; }
+
+      if (res === 1) { // player win
+        refreshBoard();
+        statusEl.textContent = 'あなたの勝ち！';
+        return;
+      }
+      if (res === 2) { // draw
+        refreshBoard();
+        statusEl.textContent = '引き分けです。';
+        return;
+      }
+
+      // AI turn
+      const ai = f.gv_ai_move();
+      refreshBoard();
+      if (ai === 3) { statusEl.textContent = 'AIの勝利！'; return; }
+      if (ai === 2) { statusEl.textContent = '引き分けです。'; return; }
+      statusEl.textContent = 'あなたの番です（クリックして置く）';
+    }
+
+    function resetGame() {
+      f.gv_reset();
+      if (showHeat) { f.gv_recompute_heat(); }
+      refreshBoard();
+      statusEl.textContent = 'あなたの番です（クリックして置く）';
+    }
+
+    btnReset.addEventListener('click', resetGame);
+    btnHeat.addEventListener('click', () => {
+      showHeat = !showHeat;
+      if (showHeat) f.gv_recompute_heat();
+      refreshBoard();
+      btnHeat.classList.toggle('active', showHeat);
+    });
+
+    // Load WASM module
+    createGomokuModule().then(mod => {
+      Module = mod;
+      f.gv_reset = Module.cwrap('gv_reset', 'void', []);
+      f.gv_get_cell = Module.cwrap('gv_get_cell', 'number', ['number','number']);
+      f.gv_recompute_heat = Module.cwrap('gv_recompute_heat', 'void', []);
+      f.gv_get_heat = Module.cwrap('gv_get_heat', 'number', ['number','number']);
+      f.gv_player_move = Module.cwrap('gv_player_move', 'number', ['number','number']);
+      f.gv_ai_move = Module.cwrap('gv_ai_move', 'number', []);
+
+      buildGrid();
+      resetGame();
+    }).catch(err => {
+      console.error(err);
+      statusEl.textContent = 'WASMの読み込みに失敗しました。';
+    });
+  </script>
+</body>
+</html>
